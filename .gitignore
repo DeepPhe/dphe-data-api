@@ -76,6 +76,7 @@ jspm_packages/
 .env
 .env.*
 !.env.example
+!.env.deep.example
 docker-compose.*.env
 !docker-compose.env
 .env.development.local
