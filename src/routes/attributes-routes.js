@@ -57,6 +57,16 @@ router.get('/classes', attributesController.getAttributesClasses);
  *                     type: array
  *                     items:
  *                       type: object
+ *                       properties:
+ *                         num_patients:
+ *                           type: integer
+ *                           description: Patients in this row (one negated/uncertain/historic variant of a value)
+ *                         value_num_patients:
+ *                           type: integer
+ *                           description: >-
+ *                             Distinct patients across every row of the class with this row's value: the
+ *                             number a filter on that value alone selects. Use it, not a sum of
+ *                             num_patients, for a value's total; the sum counts a patient once per variant row.
  *                 timing:
  *                   type: object
  *                   properties:
