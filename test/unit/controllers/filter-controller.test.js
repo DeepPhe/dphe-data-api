@@ -56,6 +56,24 @@ describe('filter controller', () => {
       expect(mockDb.open).not.toHaveBeenCalled();
     });
 
+    test('accepts an empty-string attribute instance, alone or in a batch', async () => {
+      mockDb.getFilteredPatientCount.mockResolvedValue({ count: 1, patient_ids: [] });
+      const filters = [{ type: 'attributes', class: 'Estrogen Receptor Status', instances: [''] }];
+
+      const single = await invokeController(filterController.getFilteredPatientCount, {
+        body: { filters },
+        query: {},
+      });
+      const batch = await invokeController(filterController.getBatchFilteredPatientCount, {
+        body: { queries: [{ filters }] },
+        query: {},
+      });
+
+      expect(single.status).toBe(200);
+      expect(batch.status).toBe(200);
+      expect(mockDb.getFilteredPatientCount).toHaveBeenCalledTimes(2);
+    });
+
     test('passes normalized query options to the database', async () => {
       const dbResult = {
         count: 1,
@@ -133,7 +151,10 @@ describe('filter controller', () => {
     });
 
     test('accepts a batch of 2000 queries and answers each one in order', async () => {
-      mockDb.getFilteredPatientCount.mockImplementation(async () => ({ count: 1, patient_ids: [] }));
+      mockDb.getFilteredPatientCount.mockImplementation(async () => ({
+        count: 1,
+        patient_ids: [],
+      }));
       const queries = Array.from({ length: 2000 }, () => ({ filters: [validFilter] }));
 
       const result = await invokeController(filterController.getBatchFilteredPatientCount, {

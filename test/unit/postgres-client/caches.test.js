@@ -450,6 +450,126 @@ describe('in-memory filter index', () => {
   });
 });
 
+describe('attribute rows with and without a value column', () => {
+  const CLASS = 'Estrogen Receptor Status';
+
+  beforeAll(async () => {
+    await roaring.roaringLibraryInitialize();
+  });
+
+  function createAttributeClient({ withValue, options }) {
+    const row = (id, value, ids) => ({
+      id,
+      attribute_name: CLASS,
+      classuri: 'EstrogenReceptorStatus',
+      ...(withValue ? { value } : {}),
+      num_patients: ids.length,
+      patient_bitmap: bitmapBuffer(ids),
+    });
+    const tables = baseTables();
+    tables.attributes_by_group = [
+      row(1, '', [4]),
+      row(2, 'Negative', [2, 3]),
+      row(3, 'Negative', [0, 3]),
+      row(4, 'Positive', [0, 1]),
+      row(5, 'Positive', [1, 2]),
+    ];
+    const client = createClient({
+      tables,
+      mapping: MAPPING,
+      attributeColumns: withValue ? ['classuri', 'value'] : ['classuri'],
+      options,
+    });
+    const tableRows = client.getAllRows.getMockImplementation();
+    client.sql = [];
+    client.getAllRows.mockImplementation(async (sql) => {
+      client.sql.push(sql);
+      const rows = await tableRows(sql);
+      // The instances queries alias classuri to "classUri".
+      return /AS "classUri"/.test(sql)
+        ? rows.map(({ classuri, ...rest }) => ({ ...rest, classUri: classuri }))
+        : rows;
+    });
+    client.getAttributesClasses = jest.fn().mockResolvedValue([CLASS]);
+    return client;
+  }
+
+  function count(client, instance) {
+    return client.getFilteredPatientCount(
+      [{ type: 'attributes', class: CLASS, instances: [instance] }],
+      true,
+    );
+  }
+
+  test('instance queries select and order by value', async () => {
+    const client = createAttributeClient({ withValue: true });
+
+    const rows = await client.getAttributesInstances(CLASS, false);
+    await client.getAttributesInstancesForPatient(CLASS, 'p0');
+
+    expect(rows.map((row) => row.value)).toEqual([
+      '',
+      'Negative',
+      'Negative',
+      'Positive',
+      'Positive',
+    ]);
+    const queries = client.sql.filter((sql) => /AS "classUri"/.test(sql));
+    expect(queries).toHaveLength(2);
+    for (const sql of queries) {
+      expect(sql).toMatch(/AS "classUri", value,/);
+      expect(sql).toMatch(/ORDER BY attribute_name, classuri, value$/);
+    }
+  });
+
+  test('value_text_num_patients counts each patient once across the variant rows of a value', async () => {
+    const client = createAttributeClient({ withValue: true });
+
+    const summary = await client.getAttributesSummary(false);
+    const rows = summary.instancesByClass[CLASS];
+
+    expect(rows.map((row) => [row.value, row.num_patients, row.value_text_num_patients])).toEqual([
+      ['', 1, 1],
+      ['Negative', 2, 3],
+      ['Negative', 2, 3],
+      ['Positive', 2, 3],
+      ['Positive', 2, 3],
+    ]);
+    // Still the count for the classUri, which every row of the class shares.
+    expect(rows.map((row) => row.value_num_patients)).toEqual([5, 5, 5, 5, 5]);
+  });
+
+  test.each([
+    ['Positive', ['p0', 'p1', 'p2']],
+    ['Negative', ['p0', 'p2', 'p3']],
+    ['', ['p4']],
+  ])('a filter on value %j selects its patients', async (value, expected) => {
+    const client = createAttributeClient({ withValue: true });
+
+    expect((await count(client, value)).patient_ids).toEqual(expected);
+  });
+
+  test('a table without a value column is unchanged', async () => {
+    const client = createAttributeClient({ withValue: false });
+
+    const summary = await client.getAttributesSummary(false);
+    await client.getAttributesInstancesForPatient(CLASS, 'p0');
+    const rows = summary.instancesByClass[CLASS];
+
+    expect(rows).toHaveLength(5);
+    for (const row of rows) {
+      expect(row).not.toHaveProperty('value');
+      expect(row).not.toHaveProperty('value_text_num_patients');
+      expect(row.value_num_patients).toBe(5);
+    }
+    for (const sql of client.sql.filter((query) => /AS "classUri"/.test(query))) {
+      expect(sql).not.toMatch(/\bvalue\b/);
+      expect(sql).toMatch(/ORDER BY attribute_name, classuri$/);
+    }
+    expect((await count(client, 'Positive')).count).toBe(0);
+  });
+});
+
 describe('in-memory patient ID mapping', () => {
   test('answers sequential ID lookups from memory', async () => {
     const client = createClient({ tables: baseTables(), mapping: MAPPING });

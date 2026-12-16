@@ -51,6 +51,44 @@ describe('attribute groups (getAttributesClasses / getAttributesInstances)', () 
     });
   });
 
+  test('returns value on instance rows and counts patients per value', async () => {
+    const className = 'Estrogen Receptor Status';
+    const instances = await db.getAttributesInstances(className, false);
+    expect(instances.map((row) => row.value).sort()).toEqual([
+      '',
+      'Negative',
+      'Negative',
+      'Positive',
+      'Positive',
+    ]);
+
+    const summary = await db.getAttributesSummary(false);
+    for (const row of summary.instancesByClass[className]) {
+      expect(row.value_num_patients).toBe(6);
+      expect(row.value_text_num_patients).toBe(row.value === '' ? 1 : 3);
+    }
+  });
+
+  test.each([
+    ['Positive', 3, true],
+    ['Positive', 3, false],
+    ['', 1, true],
+    ['', 1, false],
+  ])('a filter on value %j selects %i patient(s) (cache: %s)', async (value, expected, cache) => {
+    const client = new PostgresClient(process.env.DATABASE_URL, { cache });
+    await client.open();
+    try {
+      const result = await client.getFilteredPatientCount(
+        [{ type: 'attributes', class: 'Estrogen Receptor Status', instances: [value] }],
+        false,
+        0,
+      );
+      expect(result.count).toBe(expected);
+    } finally {
+      await client.close();
+    }
+  });
+
   test('returns an empty array for an unknown class', async () => {
     await expect(db.getAttributesInstances('non-existent-attribute-group')).resolves.toEqual([]);
   });
