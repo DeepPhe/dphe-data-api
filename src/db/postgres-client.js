@@ -359,6 +359,47 @@ class PostgresClient {
     return this.getCached(this._summaryCache, `${kind}:${includePatientIds ? 1 : 0}`, compute);
   }
 
+  // Adds value_num_patients to each summary row: the number of distinct patients that a filter on the
+  // row's value selects. One value can have several rows (its negated, uncertain and historic
+  // variants), and a filter on the value takes them all, so adding up num_patients over those rows
+  // counts a patient once for each variant row they appear in. A value with one row keeps its
+  // num_patients; for a value with several, the count comes from getFilteredPatientCount, so it is
+  // the very number a filter on that value alone returns. Rows without the value key are unchanged.
+  async addValueNumPatients(rows, { type, filterClass, valueKey }) {
+    const rowCountByValue = new Map();
+    for (const row of rows) {
+      const value = row?.[valueKey];
+      if (value !== null && value !== undefined) {
+        const key = String(value);
+        rowCountByValue.set(key, (rowCountByValue.get(key) || 0) + 1);
+      }
+    }
+
+    const countByValue = new Map();
+    for (const [value, rowCount] of rowCountByValue) {
+      if (rowCount > 1) {
+        const result = await this.getFilteredPatientCount(
+          [{ type, class: filterClass, instances: [value] }],
+          false,
+          0,
+        );
+        countByValue.set(value, result.count);
+      }
+    }
+
+    return rows.map((row) => {
+      const value = row?.[valueKey];
+      if (value === null || value === undefined) {
+        return row;
+      }
+      const key = String(value);
+      const valueNumPatients = countByValue.has(key) ? countByValue.get(key) : row.num_patients;
+      return valueNumPatients === undefined
+        ? row
+        : { ...row, value_num_patients: valueNumPatients };
+    });
+  }
+
   async getOmopSummary(includePatientIds = true) {
     if (!this.isOpen) {
       throw new Error('Database is not open');
@@ -369,7 +410,14 @@ class PostgresClient {
       const instancesByClass = {};
 
       for (const omopClass of classes) {
-        instancesByClass[omopClass] = await this.getOmopInstances(omopClass, includePatientIds);
+        instancesByClass[omopClass] = await this.addValueNumPatients(
+          await this.getOmopInstances(omopClass, includePatientIds),
+          {
+            type: 'omop',
+            filterClass: omopClass,
+            valueKey: OMOP_CLASS_CONFIG[omopClass]?.valueColumn,
+          },
+        );
       }
 
       return { classes, instancesByClass };
@@ -386,9 +434,9 @@ class PostgresClient {
       const instancesByClass = {};
 
       for (const attributeClass of classes) {
-        instancesByClass[attributeClass] = await this.getAttributesInstances(
-          attributeClass,
-          includePatientIds,
+        instancesByClass[attributeClass] = await this.addValueNumPatients(
+          await this.getAttributesInstances(attributeClass, includePatientIds),
+          { type: 'attributes', filterClass: attributeClass, valueKey: 'classUri' },
         );
       }
 
@@ -406,7 +454,10 @@ class PostgresClient {
       const instancesByClass = {};
 
       for (const classUri of classes) {
-        instancesByClass[classUri] = await this.getCancersInstances(classUri, includePatientIds);
+        instancesByClass[classUri] = await this.addValueNumPatients(
+          await this.getCancersInstances(classUri, includePatientIds),
+          { type: 'cancers', filterClass: classUri, valueKey: 'classUri' },
+        );
       }
 
       return { classes, instancesByClass };
@@ -423,7 +474,10 @@ class PostgresClient {
       const instancesByClass = {};
 
       for (const dpheGroup of classes) {
-        instancesByClass[dpheGroup] = await this.getConceptsInstances(dpheGroup, includePatientIds);
+        instancesByClass[dpheGroup] = await this.addValueNumPatients(
+          await this.getConceptsInstances(dpheGroup, includePatientIds),
+          { type: 'concepts', filterClass: dpheGroup, valueKey: 'classUri' },
+        );
       }
 
       return { classes, instancesByClass };
