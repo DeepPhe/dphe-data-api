@@ -365,7 +365,15 @@ class PostgresClient {
   // counts a patient once for each variant row they appear in. A value with one row keeps its
   // num_patients; for a value with several, the count comes from getFilteredPatientCount, so it is
   // the very number a filter on that value alone returns. Rows without the value key are unchanged.
-  async addValueNumPatients(rows, { type, filterClass, valueKey }) {
+  // outputKey names the added field. Attribute rows with a `value` column get a second count,
+  // value_text_num_patients, keyed on `value`. An attribute filter matches classuri OR value, so a
+  // value string that also equals some classuri in the same class counts the patients of both (and
+  // vice versa). That is not special-cased here; in particular a value with one row keeps its
+  // num_patients even then.
+  async addValueNumPatients(
+    rows,
+    { type, filterClass, valueKey, outputKey = 'value_num_patients' },
+  ) {
     const rowCountByValue = new Map();
     for (const row of rows) {
       const value = row?.[valueKey];
@@ -394,9 +402,7 @@ class PostgresClient {
       }
       const key = String(value);
       const valueNumPatients = countByValue.has(key) ? countByValue.get(key) : row.num_patients;
-      return valueNumPatients === undefined
-        ? row
-        : { ...row, value_num_patients: valueNumPatients };
+      return valueNumPatients === undefined ? row : { ...row, [outputKey]: valueNumPatients };
     });
   }
 
@@ -434,10 +440,17 @@ class PostgresClient {
       const instancesByClass = {};
 
       for (const attributeClass of classes) {
-        instancesByClass[attributeClass] = await this.addValueNumPatients(
+        const rows = await this.addValueNumPatients(
           await this.getAttributesInstances(attributeClass, includePatientIds),
           { type: 'attributes', filterClass: attributeClass, valueKey: 'classUri' },
         );
+        // Rows have no `value` on databases without the column, and are then left unchanged.
+        instancesByClass[attributeClass] = await this.addValueNumPatients(rows, {
+          type: 'attributes',
+          filterClass: attributeClass,
+          valueKey: 'value',
+          outputKey: 'value_text_num_patients',
+        });
       }
 
       return { classes, instancesByClass };
@@ -625,13 +638,29 @@ class PostgresClient {
     return this.filterRowsByPatientId(rows, patientId, includePatientIds);
   }
 
-  async getAttributesInstances(groupname, includePatientIds = true) {
-    return this.getProcessedBitmapRows(
-      `SELECT id, attribute_name, classuri AS "classUri", negated, uncertain, historic,
+  // `value` is optional: older databases do not have the column.
+  async getAttributesInstancesSql() {
+    if (!this.isOpen) {
+      throw new Error('Database is not open');
+    }
+    const columns = await this.getTableColumns('attributes_by_group');
+    if (columns.has('value')) {
+      return `SELECT id, attribute_name, classuri AS "classUri", value, negated, uncertain,
+              historic, num_patients, patient_bitmap
+       FROM deepphe.attributes_by_group
+       WHERE attribute_name = $1
+       ORDER BY attribute_name, classuri, value`;
+    }
+    return `SELECT id, attribute_name, classuri AS "classUri", negated, uncertain, historic,
               num_patients, patient_bitmap
        FROM deepphe.attributes_by_group
        WHERE attribute_name = $1
-       ORDER BY attribute_name, classuri`,
+       ORDER BY attribute_name, classuri`;
+  }
+
+  async getAttributesInstances(groupname, includePatientIds = true) {
+    return this.getProcessedBitmapRows(
+      await this.getAttributesInstancesSql(),
       [groupname],
       includePatientIds,
     );
@@ -639,11 +668,7 @@ class PostgresClient {
 
   async getAttributesInstancesForPatient(groupname, patientId, includePatientIds = false) {
     return this.getRowsForPatient(
-      `SELECT id, attribute_name, classuri AS "classUri", negated, uncertain, historic,
-              num_patients, patient_bitmap
-       FROM deepphe.attributes_by_group
-       WHERE attribute_name = $1
-       ORDER BY attribute_name, classuri`,
+      await this.getAttributesInstancesSql(),
       [groupname],
       patientId,
       includePatientIds,

@@ -67,6 +67,18 @@ router.get('/classes', attributesController.getAttributesClasses);
  *                             Distinct patients across every row of the class with this row's value: the
  *                             number a filter on that value alone selects. Use it, not a sum of
  *                             num_patients, for a value's total; the sum counts a patient once per variant row.
+ *                         value:
+ *                           type: string
+ *                           description: >-
+ *                             DeepPhe's attribute value, verbatim (may be empty). Absent when the database
+ *                             has no value column.
+ *                         value_text_num_patients:
+ *                           type: integer
+ *                           description: >-
+ *                             Distinct patients that a filter on this row's value field alone selects. A
+ *                             filter matches classUri or value, so a value that equals a classUri of the
+ *                             class also counts that classUri's rows. Absent when the database has no value
+ *                             column.
  *                 timing:
  *                   type: object
  *                   properties:
@@ -109,7 +121,9 @@ router.get('/summary', summaryController.getAttributesSummary);
  *                     description: Name of the attribute class
  *                   value:
  *                     type: string
- *                     description: Value of the attribute
+ *                     description: >-
+ *                       DeepPhe's attribute value, verbatim (may be empty). Absent when the database has
+ *                       no value column.
  *                   classUri:
  *                     type: string
  *                     description: URI of the class
