@@ -101,8 +101,10 @@ describe('PostgresClient.getFilteredPatientCount', () => {
       true,
     );
 
+    expect(result.count).toBeGreaterThan(0);
     expect(result.patient_ids).toHaveLength(result.count);
-    expect(result.timing.resolveMs).toBeGreaterThan(0);
+    // resolveMs is rounded to 0.01 ms, so a lookup from the cached ID mapping can report 0.
+    expect(result.timing.resolveMs).toBeGreaterThanOrEqual(0);
   });
 
   test('handles repeated filters in under two seconds', async () => {
