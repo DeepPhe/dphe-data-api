@@ -85,7 +85,7 @@ class FilterIndex {
     return this.tables.get(tableName);
   }
 
-  // specs: [{ table, classColumn, valueColumns, optional }]
+  // specs: [{ table, classColumn, valueColumns, optional, derive }]; derive(rows) returns extra rows to index.
   static async load(client, specs) {
     const index = new FilterIndex();
 
@@ -101,6 +101,10 @@ class FilterIndex {
           continue; // A missing lookup table behaves as an empty one.
         }
         throw error;
+      }
+
+      if (spec.derive) {
+        rows = rows.concat(spec.derive(rows));
       }
 
       for (const row of rows) {

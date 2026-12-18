@@ -5,6 +5,12 @@ const { DATABASE_URL, maskDatabaseUrl } = require('../config/database');
 const { PostgresBitmapService } = require('./postgres-bitmap-service');
 const { PostgresFileStore } = require('./postgres-file-store');
 const { FilterIndex } = require('./postgres-filter-index');
+const {
+  DERIVED_ATTRIBUTES,
+  deriveAllRows,
+  getDerivedAttribute,
+  deriveRows,
+} = require('./derived-attributes');
 const { all: pgAll, assertDatabaseOpen, get: pgGet } = require('./postgres-operations');
 
 const DEEPPHE_SCHEMA = 'deepphe';
@@ -326,7 +332,39 @@ class PostgresClient {
       this,
       'SELECT DISTINCT attribute_name FROM deepphe.attributes_by_group ORDER BY attribute_name',
     );
-    return rows.map((row) => row.attribute_name);
+    const classes = rows.map((row) => row.attribute_name);
+    let added = false;
+    for (const definition of DERIVED_ATTRIBUTES) {
+      if (
+        !classes.includes(definition.name) &&
+        (await this.getDerivedAttributeRows(definition)).length > 0
+      ) {
+        classes.push(definition.name);
+        added = true;
+      }
+    }
+    return added ? classes.sort() : classes;
+  }
+
+  // Rows of a derived attribute class (see derived-attributes.js), as stored columns plus the
+  // derived attribute_name and value. Empty when the database has no `value` column.
+  async getDerivedAttributeRows(definition) {
+    const columns = await this.getTableColumns('attributes_by_group');
+    if (!columns.has('value') || !columns.has('classuri')) {
+      return [];
+    }
+    const sourceRows = await this.getAllRows(
+      `SELECT id, attribute_name, classuri, value, negated, uncertain, historic,
+              num_patients, patient_bitmap
+       FROM deepphe.attributes_by_group
+       WHERE attribute_name = $1 AND classuri = $2
+       ORDER BY classuri, value`,
+      [definition.sourceAttributeName, definition.sourceClassUri],
+    );
+    return deriveRows(sourceRows, definition).map(({ classuri, ...row }) => ({
+      ...row,
+      classUri: classuri,
+    }));
   }
 
   async getAttributesClasses() {
@@ -659,6 +697,13 @@ class PostgresClient {
   }
 
   async getAttributesInstances(groupname, includePatientIds = true) {
+    const derived = getDerivedAttribute(groupname);
+    if (derived) {
+      return this.processPatientBitmapRows(
+        await this.getDerivedAttributeRows(derived),
+        includePatientIds,
+      );
+    }
     return this.getProcessedBitmapRows(
       await this.getAttributesInstancesSql(),
       [groupname],
@@ -667,6 +712,14 @@ class PostgresClient {
   }
 
   async getAttributesInstancesForPatient(groupname, patientId, includePatientIds = false) {
+    const derived = getDerivedAttribute(groupname);
+    if (derived) {
+      return this.filterRowsByPatientId(
+        await this.getDerivedAttributeRows(derived),
+        patientId,
+        includePatientIds,
+      );
+    }
     return this.getRowsForPatient(
       await this.getAttributesInstancesSql(),
       [groupname],
@@ -938,6 +991,8 @@ class PostgresClient {
               table: cfg.table,
               classColumn: cfg.classColumn,
               valueColumns: cfg.valueColumns,
+              // Derived attribute classes are indexed alongside the stored rows.
+              derive: cfg.table === 'attributes_by_group' ? deriveAllRows : undefined,
             })),
             ...Object.values(OMOP_CLASS_CONFIG).map((cfg) => ({
               table: cfg.table,
@@ -987,6 +1042,20 @@ class PostgresClient {
       let sql;
       let params;
       let missingTableName;
+
+      const derivedAttribute = type === 'attributes' ? getDerivedAttribute(filterClass) : null;
+      if (derivedAttribute) {
+        // Same semantics as the stored rows: a value column equal to any instance.
+        const derivedRows = await this.getDerivedAttributeRows(derivedAttribute);
+        filterRows.push(
+          derivedRows.filter(
+            (row) =>
+              normalizedInstances.includes(String(row.value)) ||
+              normalizedInstances.includes(String(row.classUri)),
+          ),
+        );
+        continue;
+      }
 
       if (type === 'omop') {
         const className = String(filterClass || '').toUpperCase();
