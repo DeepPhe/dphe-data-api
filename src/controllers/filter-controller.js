@@ -1,6 +1,8 @@
 const { getInstance } = require('../db/postgres-client');
 
 const VALID_TYPES = ['omop', 'attributes', 'cancers', 'concepts'];
+// DeepPhe gives an attribute value to a cancer or to one of its tumors.
+const VALID_LEVELS = ['cancer', 'tumor'];
 
 /**
  * Validate a single filter item.
@@ -21,13 +23,22 @@ function validateFilterItem(item, index) {
   if (!Array.isArray(item.instances) || item.instances.length === 0) {
     return `filters[${index}].instances must be a non-empty array`;
   }
+  if (item.level !== undefined) {
+    if (item.type !== 'attributes') {
+      return `filters[${index}].level is only allowed when type is attributes`;
+    }
+    if (!VALID_LEVELS.includes(item.level)) {
+      return `filters[${index}].level must be one of: ${VALID_LEVELS.join(', ')}`;
+    }
+  }
   return null;
 }
 
 /**
  * POST /count
  *
- * Accepts an array of filter items, each with { type, class, instances[] }.
+ * Accepts an array of filter items, each with { type, class, instances[] }. An attributes item can
+ * also have a level ('cancer' or 'tumor'), to match only the values DeepPhe gave to one of the two.
  * Within an item, instances are OR'd (patient matches any).
  * Across items, results are AND'd (patient must match all).
  *
@@ -71,6 +82,9 @@ exports.getFilteredPatientCount = async (req, res) => {
 
     return res.status(200).json(result);
   } catch (error) {
+    if (error.statusCode === 400) {
+      return res.status(400).json({ error: error.message });
+    }
     console.error('Error in getFilteredPatientCount:', error);
     return res.status(500).json({ error: 'Internal server error' });
   }

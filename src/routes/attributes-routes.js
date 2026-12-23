@@ -79,6 +79,23 @@ router.get('/classes', attributesController.getAttributesClasses);
  *                             filter matches classUri or value, so a value that equals a classUri of the
  *                             class also counts that classUri's rows. Absent when the database has no value
  *                             column.
+ *                         level:
+ *                           type: string
+ *                           enum: [cancer, tumor]
+ *                           description: >-
+ *                             Whether DeepPhe gave this row's value to a cancer or to one of its tumors. A
+ *                             value given to both has a row for each. Absent when the database has no
+ *                             level column.
+ *                         level_value_num_patients:
+ *                           type: integer
+ *                           description: >-
+ *                             Like value_num_patients, but only over rows with this row's level: the number
+ *                             a filter on that value and level selects. Absent when level is.
+ *                         level_value_text_num_patients:
+ *                           type: integer
+ *                           description: >-
+ *                             Like value_text_num_patients, but only over rows with this row's level.
+ *                             Absent when level is.
  *                 timing:
  *                   type: object
  *                   properties:
