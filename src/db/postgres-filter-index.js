@@ -43,9 +43,10 @@ class FilterIndexTable {
     }
   }
 
-  // Rows whose class equals filterClass and whose value column(s) match any of the instances. Each row
+  // Rows whose class equals filterClass and whose value column(s) match any of the instances. With a
+  // level, only the rows of that level. Each row
   // appears once even when several of its value columns match. Exact string equality, like text `=`.
-  find(filterClass, instances) {
+  find(filterClass, instances, level) {
     const classKey = this.classColumn ? filterClass : '';
     if (classKey === null || classKey === undefined) {
       return [];
@@ -61,7 +62,9 @@ class FilterIndexTable {
       const entries = byValue.get(instance);
       if (entries) {
         for (const entry of entries) {
-          matches.add(entry);
+          if (!level || entry.level === level) {
+            matches.add(entry);
+          }
         }
       }
     }
@@ -85,7 +88,7 @@ class FilterIndex {
     return this.tables.get(tableName);
   }
 
-  // specs: [{ table, classColumn, valueColumns, optional, derive }]; derive(rows) returns extra rows to index.
+  // specs: [{ table, classColumn, valueColumns, levelColumn, optional, derive }]; derive(rows) returns extra rows to index.
   static async load(client, specs) {
     const index = new FilterIndex();
 
@@ -113,7 +116,11 @@ class FilterIndex {
           continue; // Rows without a bitmap contribute nothing.
         }
 
-        const entry = { bitmap: null, error: null };
+        const entry = {
+          bitmap: null,
+          error: null,
+          level: spec.levelColumn ? row[spec.levelColumn] : null,
+        };
         try {
           entry.bitmap = await client.decodeBitmap(bitmapSource.source, bitmapSource.sourceType);
         } catch (error) {

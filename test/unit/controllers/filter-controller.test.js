@@ -45,6 +45,16 @@ describe('filter controller', () => {
         { filters: [{ ...validFilter, instances: [] }] },
         'filters[0].instances must be a non-empty array',
       ],
+      [
+        'an unknown level',
+        { filters: [{ type: 'attributes', class: 'Grade', instances: ['Grade3'], level: 'both' }] },
+        'filters[0].level must be one of: cancer, tumor',
+      ],
+      [
+        'a level on another type',
+        { filters: [{ ...validFilter, level: 'cancer' }] },
+        'filters[0].level is only allowed when type is attributes',
+      ],
     ])('returns 400 for %s', async (description, body, errorText) => {
       const result = await invokeController(filterController.getFilteredPatientCount, {
         body,
@@ -72,6 +82,24 @@ describe('filter controller', () => {
       expect(single.status).toBe(200);
       expect(batch.status).toBe(200);
       expect(mockDb.getFilteredPatientCount).toHaveBeenCalledTimes(2);
+    });
+
+    test('passes the level to the database, and its refusal back as a 400', async () => {
+      const filters = [
+        { type: 'attributes', class: 'Grade', instances: ['Grade3'], level: 'tumor' },
+      ];
+      mockDb.getFilteredPatientCount.mockRejectedValue(
+        Object.assign(new Error('no level here'), { statusCode: 400 }),
+      );
+
+      const result = await invokeController(filterController.getFilteredPatientCount, {
+        body: { filters },
+        query: {},
+      });
+
+      expect(mockDb.getFilteredPatientCount).toHaveBeenCalledWith(filters, false, 20);
+      expect(result.status).toBe(400);
+      expect(result.body).toEqual({ error: 'no level here' });
     });
 
     test('passes normalized query options to the database', async () => {

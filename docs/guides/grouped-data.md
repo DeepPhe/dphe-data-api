@@ -15,6 +15,8 @@ curl "http://localhost:3333/v1/deepphe-api/deepphe/attributes/instances?groupnam
 curl "http://localhost:3333/v1/deepphe-api/deepphe/attributes/summary?includePatientIds=false"
 ```
 
+Each row's `level` says whether DeepPhe gave the value to a cancer (`cancer`) or to one of its tumors (`tumor`). A value given to both has a row for each. In the summary, `level_value_num_patients` counts the patients with the value at that level, and `value_num_patients` counts them at either. Databases without the `level` column return rows without these fields.
+
 ## Cancers
 
 ```bash

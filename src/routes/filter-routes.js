@@ -55,6 +55,13 @@ const filterController = require('../controllers/filter-controller');
  *                       enum: [omop, attributes, cancers, concepts]
  *                     class:
  *                       type: string
+ *                     level:
+ *                       type: string
+ *                       enum: [cancer, tumor]
+ *                       description: |
+ *                         Attributes only. Match only the values DeepPhe gave to a cancer, or
+ *                         only those it gave to a tumor. Without it, both match. 400 when the
+ *                         database does not record the level.
  *                     instances:
  *                       type: array
  *                       minItems: 1
@@ -148,6 +155,10 @@ router.post('/count', filterController.getFilteredPatientCount);
  *                             enum: [omop, attributes, cancers, concepts]
  *                           class:
  *                             type: string
+ *                           level:
+ *                             type: string
+ *                             enum: [cancer, tumor]
+ *                             description: Attributes only, as in POST /count
  *                           instances:
  *                             type: array
  *                             minItems: 1

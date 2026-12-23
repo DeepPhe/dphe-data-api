@@ -49,6 +49,18 @@ const REQUIRED_TABLE_COLUMNS = Object.freeze({
   patient_summaries: ['patient_id'],
 });
 
+// A filter asked for cancer or tumor values, but the database does not record which one a value is.
+class LevelNotAvailableError extends Error {
+  constructor() {
+    super(
+      'This database does not say whether an attribute value belongs to a cancer or a tumor. ' +
+        'Reload it with a current dphe-db-pipeline to filter by level.',
+    );
+    this.name = 'LevelNotAvailableError';
+    this.statusCode = 400;
+  }
+}
+
 const INTEGER_TYPES = new Set(['smallint', 'integer', 'bigint']);
 const BOOLEAN_PUBLIC_COLUMNS = ['negated', 'uncertain', 'historic'];
 
@@ -354,8 +366,8 @@ class PostgresClient {
       return [];
     }
     const sourceRows = await this.getAllRows(
-      `SELECT id, attribute_name, classuri, value, negated, uncertain, historic,
-              num_patients, patient_bitmap
+      `SELECT id, attribute_name, ${columns.has('level') ? 'level, ' : ''}classuri, value, negated,
+              uncertain, historic, num_patients, patient_bitmap
        FROM deepphe.attributes_by_group
        WHERE attribute_name = $1 AND classuri = $2
        ORDER BY classuri, value`,
@@ -408,38 +420,49 @@ class PostgresClient {
   // value string that also equals some classuri in the same class counts the patients of both (and
   // vice versa). That is not special-cased here; in particular a value with one row keeps its
   // num_patients even then.
+  // With byLevel, a value is counted within its row's level (cancer or tumor), as a filter with that
+  // level counts it. Rows without a level are then left unchanged.
   async addValueNumPatients(
     rows,
-    { type, filterClass, valueKey, outputKey = 'value_num_patients' },
+    { type, filterClass, valueKey, outputKey = 'value_num_patients', byLevel = false },
   ) {
-    const rowCountByValue = new Map();
-    for (const row of rows) {
+    const getGroup = (row) => {
       const value = row?.[valueKey];
-      if (value !== null && value !== undefined) {
-        const key = String(value);
-        rowCountByValue.set(key, (rowCountByValue.get(key) || 0) + 1);
+      if (value === null || value === undefined || (byLevel && !row.level)) {
+        return null;
+      }
+      const filter = { type, class: filterClass, instances: [String(value)] };
+      if (byLevel) {
+        filter.level = row.level;
+      }
+      return { key: JSON.stringify([filter.level, String(value)]), filter };
+    };
+
+    const groupByKey = new Map();
+    for (const row of rows) {
+      const group = getGroup(row);
+      if (group) {
+        const existing = groupByKey.get(group.key);
+        groupByKey.set(group.key, { ...group, rowCount: (existing?.rowCount || 0) + 1 });
       }
     }
 
-    const countByValue = new Map();
-    for (const [value, rowCount] of rowCountByValue) {
+    const countByKey = new Map();
+    for (const { key, filter, rowCount } of groupByKey.values()) {
       if (rowCount > 1) {
-        const result = await this.getFilteredPatientCount(
-          [{ type, class: filterClass, instances: [value] }],
-          false,
-          0,
-        );
-        countByValue.set(value, result.count);
+        const result = await this.getFilteredPatientCount([filter], false, 0);
+        countByKey.set(key, result.count);
       }
     }
 
     return rows.map((row) => {
-      const value = row?.[valueKey];
-      if (value === null || value === undefined) {
+      const group = getGroup(row);
+      if (!group) {
         return row;
       }
-      const key = String(value);
-      const valueNumPatients = countByValue.has(key) ? countByValue.get(key) : row.num_patients;
+      const valueNumPatients = countByKey.has(group.key)
+        ? countByKey.get(group.key)
+        : row.num_patients;
       return valueNumPatients === undefined ? row : { ...row, [outputKey]: valueNumPatients };
     });
   }
@@ -478,17 +501,24 @@ class PostgresClient {
       const instancesByClass = {};
 
       for (const attributeClass of classes) {
-        const rows = await this.addValueNumPatients(
-          await this.getAttributesInstances(attributeClass, includePatientIds),
-          { type: 'attributes', filterClass: attributeClass, valueKey: 'classUri' },
-        );
-        // Rows have no `value` on databases without the column, and are then left unchanged.
-        instancesByClass[attributeClass] = await this.addValueNumPatients(rows, {
-          type: 'attributes',
-          filterClass: attributeClass,
-          valueKey: 'value',
-          outputKey: 'value_text_num_patients',
-        });
+        let rows = await this.getAttributesInstances(attributeClass, includePatientIds);
+        // Rows have no `value` or `level` on databases without the column, and then do not get the
+        // counts that depend on it.
+        for (const [valueKey, outputKey, byLevel] of [
+          ['classUri', 'value_num_patients', false],
+          ['value', 'value_text_num_patients', false],
+          ['classUri', 'level_value_num_patients', true],
+          ['value', 'level_value_text_num_patients', true],
+        ]) {
+          rows = await this.addValueNumPatients(rows, {
+            type: 'attributes',
+            filterClass: attributeClass,
+            valueKey,
+            outputKey,
+            byLevel,
+          });
+        }
+        instancesByClass[attributeClass] = rows;
       }
 
       return { classes, instancesByClass };
@@ -676,24 +706,20 @@ class PostgresClient {
     return this.filterRowsByPatientId(rows, patientId, includePatientIds);
   }
 
-  // `value` is optional: older databases do not have the column.
+  // `value` and `level` are optional: older databases do not have the columns.
   async getAttributesInstancesSql() {
     if (!this.isOpen) {
       throw new Error('Database is not open');
     }
     const columns = await this.getTableColumns('attributes_by_group');
-    if (columns.has('value')) {
-      return `SELECT id, attribute_name, classuri AS "classUri", value, negated, uncertain,
-              historic, num_patients, patient_bitmap
-       FROM deepphe.attributes_by_group
-       WHERE attribute_name = $1
-       ORDER BY attribute_name, classuri, value`;
-    }
-    return `SELECT id, attribute_name, classuri AS "classUri", negated, uncertain, historic,
+    const optional = ['value', 'level'].filter((columnName) => columns.has(columnName));
+    const selected = ['classuri AS "classUri"', ...optional].join(', ');
+    const ordered = ['attribute_name', 'classuri', ...optional].join(', ');
+    return `SELECT id, attribute_name, ${selected}, negated, uncertain, historic,
               num_patients, patient_bitmap
        FROM deepphe.attributes_by_group
        WHERE attribute_name = $1
-       ORDER BY attribute_name, classuri`;
+       ORDER BY ${ordered}`;
   }
 
   async getAttributesInstances(groupname, includePatientIds = true) {
@@ -965,6 +991,7 @@ class PostgresClient {
         table: 'attributes_by_group',
         classColumn: 'attribute_name',
         valueColumns: attributeValueColumns,
+        levelColumn: attributeColumns.has('level') ? 'level' : null,
       },
       cancers: {
         table: 'cancers_by_group',
@@ -991,6 +1018,7 @@ class PostgresClient {
               table: cfg.table,
               classColumn: cfg.classColumn,
               valueColumns: cfg.valueColumns,
+              levelColumn: cfg.levelColumn,
               // Derived attribute classes are indexed alongside the stored rows.
               derive: cfg.table === 'attributes_by_group' ? deriveAllRows : undefined,
             })),
@@ -1020,6 +1048,10 @@ class PostgresClient {
 
     const totalStart = process.hrtime.bigint();
     const typeConfig = await this.getFilterTypeConfig();
+    // Never answer for both levels when one was asked for.
+    if (filters.some((filter) => filter.level) && !typeConfig.attributes.levelColumn) {
+      throw new LevelNotAvailableError();
+    }
 
     if (this.cacheEnabled) {
       return this.getFilteredPatientCountFromIndex(
@@ -1034,7 +1066,7 @@ class PostgresClient {
     const filterRows = [];
 
     for (const filter of filters) {
-      const { type, class: filterClass, instances } = filter;
+      const { type, class: filterClass, instances, level } = filter;
       const normalizedInstances = Array.from(
         new Set((Array.isArray(instances) ? instances : []).map((value) => String(value))),
       );
@@ -1050,8 +1082,9 @@ class PostgresClient {
         filterRows.push(
           derivedRows.filter(
             (row) =>
-              normalizedInstances.includes(String(row.value)) ||
-              normalizedInstances.includes(String(row.classUri)),
+              (!level || row.level === level) &&
+              (normalizedInstances.includes(String(row.value)) ||
+                normalizedInstances.includes(String(row.classUri))),
           ),
         );
         continue;
@@ -1074,6 +1107,10 @@ class PostgresClient {
         if (cfg.classColumn) {
           sql = `SELECT patient_bitmap FROM deepphe.${cfg.table} WHERE ${cfg.classColumn} = $1 AND (${valueClauses})`;
           params = [filterClass, normalizedInstances];
+          if (level) {
+            sql += ` AND ${cfg.levelColumn} = $3`;
+            params.push(level);
+          }
         } else {
           sql = `SELECT patient_bitmap FROM deepphe.${cfg.table} WHERE ${valueClauses}`;
           params = [normalizedInstances];
@@ -1193,7 +1230,7 @@ class PostgresClient {
     const filterEntries = [];
 
     for (const filter of filters) {
-      const { type, class: filterClass, instances } = filter;
+      const { type, class: filterClass, instances, level } = filter;
       const normalizedInstances = Array.from(
         new Set((Array.isArray(instances) ? instances : []).map((value) => String(value))),
       );
@@ -1212,7 +1249,7 @@ class PostgresClient {
         throw new Error(`Invalid filter type: ${type}`);
       }
 
-      filterEntries.push(index.getTable(tableName).find(classKey, normalizedInstances));
+      filterEntries.push(index.getTable(tableName).find(classKey, normalizedInstances, level));
     }
 
     const queryEnd = process.hrtime.bigint();
