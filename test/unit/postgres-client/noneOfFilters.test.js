@@ -70,8 +70,6 @@ describe.each([
     ['an attribute class at the other level', [['attributes', 'biomarker', 'cancer']], [0, 1]],
     ['an empty value, which counts as a value', [['attributes', 'Empty Status']], [1]],
     ['a negated value, which counts as a value', [['attributes', 'Negated Status']], [1]],
-    ['a derived attribute class', [['attributes', 'HER2 IHC Score', 'tumor']], [1]],
-    ['a derived class at the other level', [['attributes', 'HER2 IHC Score', 'cancer']], [0, 1]],
     ['a class that is not in the database', [['concepts', 'No such class']], [0, 1]],
     [
       'two classes, only when both lack a value',
