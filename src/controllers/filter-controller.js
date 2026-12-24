@@ -5,7 +5,8 @@ const VALID_TYPES = ['omop', 'attributes', 'cancers', 'concepts'];
 const VALID_LEVELS = ['cancer', 'tumor'];
 
 /**
- * Validate a single filter item: { type, class, instances[, level] }, or { anyOf: [such items] }.
+ * Validate a single filter item: { type, class, instances[, level] }, { noneOf: [{ type, class[, level] }] },
+ * or { anyOf: [such items] }.
  * @param {Object} item
  * @param {string} path - where the item is in the request (for error messages)
  * @returns {string|null} error message or null if valid
@@ -17,6 +18,9 @@ function validateFilterItem(item, path) {
   if (item.anyOf !== undefined) {
     if (!Array.isArray(item.anyOf) || item.anyOf.length === 0) {
       return `${path}.anyOf must be a non-empty array`;
+    }
+    if (item.noneOf !== undefined) {
+      return `${path} must not have both anyOf and noneOf`;
     }
     // Neither can be applied together with anyOf, so say so instead of ignoring it.
     if (['type', 'class', 'instances', 'level'].some((key) => item[key] !== undefined)) {
@@ -34,15 +38,55 @@ function validateFilterItem(item, path) {
     }
     return null;
   }
+  if (item.noneOf !== undefined) {
+    if (!Array.isArray(item.noneOf) || item.noneOf.length === 0) {
+      return `${path}.noneOf must be a non-empty array`;
+    }
+    if (['type', 'class', 'instances', 'level'].some((key) => item[key] !== undefined)) {
+      return `${path} must have either noneOf or type, class and instances`;
+    }
+    for (let i = 0; i < item.noneOf.length; i++) {
+      const err = validateNoneOfPart(item.noneOf[i], `${path}.noneOf[${i}]`);
+      if (err) {
+        return err;
+      }
+    }
+    return null;
+  }
+  const err = validateFilterClass(item, path);
+  if (err) {
+    return err;
+  }
+  if (!Array.isArray(item.instances) || item.instances.length === 0) {
+    return `${path}.instances must be a non-empty array`;
+  }
+  return validateFilterLevel(item, path);
+}
+
+// One class of a noneOf. It asks about the whole class, so anything narrower than that is refused
+// instead of ignored.
+function validateNoneOfPart(part, path) {
+  if (!part || typeof part !== 'object') {
+    return `${path} must be an object`;
+  }
+  const extraKey = ['anyOf', 'noneOf', 'instances'].find((key) => part[key] !== undefined);
+  if (extraKey) {
+    return `${path} must not have ${extraKey}: a noneOf takes only type, class and level`;
+  }
+  return validateFilterClass(part, path) || validateFilterLevel(part, path);
+}
+
+function validateFilterClass(item, path) {
   if (!VALID_TYPES.includes(item.type)) {
     return `${path}.type must be one of: ${VALID_TYPES.join(', ')}`;
   }
   if (!item.class || typeof item.class !== 'string') {
     return `${path}.class must be a non-empty string`;
   }
-  if (!Array.isArray(item.instances) || item.instances.length === 0) {
-    return `${path}.instances must be a non-empty array`;
-  }
+  return null;
+}
+
+function validateFilterLevel(item, path) {
   if (item.level !== undefined) {
     if (item.type !== 'attributes') {
       return `${path}.level is only allowed when type is attributes`;
@@ -60,6 +104,8 @@ function validateFilterItem(item, path) {
  * Accepts an array of filter items, each with { type, class, instances[] }. An attributes item can
  * also have a level ('cancer' or 'tumor'), to match only the values DeepPhe gave to one of the two.
  * Within an item, instances are OR'd (patient matches any).
+ * An item can also be { noneOf: [{ type, class[, level] }] }: a patient matches it by having no value in
+ * any of those classes. It is counted among the patients who have a record in any OMOP class.
  * An item can also be { anyOf: [items] }: a patient matches it by matching any of those items.
  * Across items, results are AND'd (patient must match all).
  *

@@ -57,14 +57,22 @@ class FilterIndexTable {
       return [];
     }
 
+    const entryLists = instances.map((instance) => byValue.get(instance) || []);
+    return FilterIndexTable.collect(entryLists, level);
+  }
+
+  // Every row whose class equals filterClass, whatever its value.
+  findAll(filterClass, level) {
+    const byValue = this.byClass.get(this.classColumn ? String(filterClass) : '');
+    return byValue ? FilterIndexTable.collect(byValue.values(), level) : [];
+  }
+
+  static collect(entryLists, level) {
     const matches = new Set();
-    for (const instance of instances) {
-      const entries = byValue.get(instance);
-      if (entries) {
-        for (const entry of entries) {
-          if (!level || entry.level === level) {
-            matches.add(entry);
-          }
+    for (const entries of entryLists) {
+      for (const entry of entries) {
+        if (!level || entry.level === level) {
+          matches.add(entry);
         }
       }
     }
@@ -82,6 +90,7 @@ class FilterIndexTable {
 class FilterIndex {
   constructor() {
     this.tables = new Map();
+    this.cohortBitmap = null; // Everyone in the cohort, united on first use.
   }
 
   getTable(tableName) {

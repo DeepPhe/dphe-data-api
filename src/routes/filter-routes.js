@@ -14,7 +14,12 @@ const filterController = require('../controllers/filter-controller');
  *       **Within** an item the instances are OR'd: a patient matches if they
  *       have *any* of the listed values.
  *
- *       An item can instead be `{ anyOf: [...] }`, with items of that form
+ *       An item can instead be `{ noneOf: [...] }`, with a type and class
+ *       (and level) in each part.  A patient matches it by having no value
+ *       in *any* of those classes.  It is counted among the patients who
+ *       have a record in at least one OMOP class.
+ *
+ *       An item can also be `{ anyOf: [...] }`, with items of those two forms
  *       in it.  A patient matches it by matching *any* of them, so one item
  *       can cover several classes or types.
  *
@@ -52,17 +57,37 @@ const filterController = require('../controllers/filter-controller');
  *                 minItems: 1
  *                 items:
  *                   type: object
- *                   description: Either anyOf, or type, class and instances.
+ *                   description: Either anyOf, or noneOf, or type, class and instances.
  *                   properties:
  *                     anyOf:
  *                       type: array
  *                       minItems: 1
  *                       description: |
- *                         Items with type, class and instances (and level). A patient matches
- *                         by matching any of them.
+ *                         Items with noneOf, or with type, class and instances (and level). A
+ *                         patient matches by matching any of them.
  *                       items:
  *                         type: object
- *                         required: [type, class, instances]
+ *                     noneOf:
+ *                       type: array
+ *                       minItems: 1
+ *                       description: |
+ *                         Classes, each with type and class (and level), without instances. A
+ *                         patient matches by having no value in any of them. A value that is
+ *                         negated, uncertain, historic or empty counts as a value. For type
+ *                         cancers the class is a cancer's classUri. 400 when the database has
+ *                         no OMOP records, because they say who all the patients are.
+ *                       items:
+ *                         type: object
+ *                         required: [type, class]
+ *                         properties:
+ *                           type:
+ *                             type: string
+ *                             enum: [omop, attributes, cancers, concepts]
+ *                           class:
+ *                             type: string
+ *                           level:
+ *                             type: string
+ *                             enum: [cancer, tumor]
  *                     type:
  *                       type: string
  *                       enum: [omop, attributes, cancers, concepts]
@@ -161,14 +186,19 @@ router.post('/count', filterController.getFilteredPatientCount);
  *                       minItems: 1
  *                       items:
  *                         type: object
- *                         description: Either anyOf, or type, class and instances, as in POST /count.
+ *                         description: Either anyOf, or noneOf, or type, class and instances, as in POST /count.
  *                         properties:
  *                           anyOf:
  *                             type: array
  *                             minItems: 1
  *                             items:
  *                               type: object
- *                               required: [type, class, instances]
+ *                           noneOf:
+ *                             type: array
+ *                             minItems: 1
+ *                             items:
+ *                               type: object
+ *                               required: [type, class]
  *                           type:
  *                             type: string
  *                             enum: [omop, attributes, cancers, concepts]

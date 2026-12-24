@@ -75,6 +75,61 @@ describe('filter controller', () => {
         { filters: [{ ...validFilter, anyOf: [validFilter] }] },
         'filters[0] must have either anyOf or type, class and instances',
       ],
+      [
+        'an empty noneOf',
+        { filters: [{ noneOf: [] }] },
+        'filters[0].noneOf must be a non-empty array',
+      ],
+      [
+        'a noneOf that is not a list',
+        { filters: [{ noneOf: { type: 'omop', class: 'RACE' } }] },
+        'filters[0].noneOf must be a non-empty array',
+      ],
+      [
+        'a noneOf part that is not an object',
+        { filters: [{ noneOf: [null] }] },
+        'filters[0].noneOf[0] must be an object',
+      ],
+      [
+        'a noneOf part of an invalid type',
+        { filters: [{ noneOf: [{ type: 'bogus', class: 'RACE' }] }] },
+        'filters[0].noneOf[0].type must be one of',
+      ],
+      [
+        'a noneOf part without a class, in an anyOf',
+        { filters: [validFilter, { anyOf: [validFilter, { noneOf: [{ type: 'omop' }] }] }] },
+        'filters[1].anyOf[1].noneOf[0].class must be a non-empty string',
+      ],
+      [
+        'a noneOf part with an unknown level',
+        { filters: [{ noneOf: [{ type: 'attributes', class: 'Grade', level: 'both' }] }] },
+        'filters[0].noneOf[0].level must be one of: cancer, tumor',
+      ],
+      [
+        'a noneOf part with a level on another type',
+        { filters: [{ noneOf: [{ type: 'omop', class: 'RACE', level: 'cancer' }] }] },
+        'filters[0].noneOf[0].level is only allowed when type is attributes',
+      ],
+      [
+        'a noneOf part with instances',
+        { filters: [{ noneOf: [validFilter] }] },
+        'filters[0].noneOf[0] must not have instances',
+      ],
+      [
+        'a noneOf in a noneOf',
+        { filters: [{ noneOf: [{ noneOf: [{ type: 'omop', class: 'RACE' }] }] }] },
+        'filters[0].noneOf[0] must not have noneOf',
+      ],
+      [
+        'a noneOf beside a class of its own',
+        { filters: [{ type: 'omop', class: 'RACE', noneOf: [{ type: 'omop', class: 'RACE' }] }] },
+        'filters[0] must have either noneOf or type, class and instances',
+      ],
+      [
+        'a noneOf beside an anyOf',
+        { filters: [{ anyOf: [validFilter], noneOf: [{ type: 'omop', class: 'RACE' }] }] },
+        'filters[0] must not have both anyOf and noneOf',
+      ],
     ])('returns 400 for %s', async (description, body, errorText) => {
       const result = await invokeController(filterController.getFilteredPatientCount, {
         body,
@@ -102,6 +157,42 @@ describe('filter controller', () => {
       expect(single.status).toBe(200);
       expect(batch.status).toBe(200);
       expect(mockDb.getFilteredPatientCount).toHaveBeenCalledTimes(2);
+    });
+
+    test('accepts a noneOf, alone, in an anyOf and in a batch', async () => {
+      mockDb.getFilteredPatientCount.mockResolvedValue({ count: 1, patient_ids: [] });
+      const noneOf = { noneOf: [{ type: 'attributes', class: 'Grade', level: 'tumor' }] };
+      const filters = [noneOf, { anyOf: [validFilter, noneOf] }];
+
+      const single = await invokeController(filterController.getFilteredPatientCount, {
+        body: { filters },
+        query: {},
+      });
+      const batch = await invokeController(filterController.getBatchFilteredPatientCount, {
+        body: { queries: [{ filters }] },
+        query: {},
+      });
+
+      expect(single.status).toBe(200);
+      expect(batch.status).toBe(200);
+      expect(mockDb.getFilteredPatientCount.mock.calls.map(([sent]) => sent)).toEqual([
+        filters,
+        filters,
+      ]);
+    });
+
+    test('names the wrong part of a noneOf in a batch', async () => {
+      const result = await invokeController(filterController.getBatchFilteredPatientCount, {
+        body: {
+          queries: [{ filters: [validFilter] }, { filters: [{ noneOf: [{ type: 'omop' }] }] }],
+        },
+        query: {},
+      });
+
+      expect(result.status).toBe(400);
+      expect(result.body.error).toContain('queries[1]');
+      expect(result.body.error).toContain('filters[0].noneOf[0].class must be a non-empty string');
+      expect(mockDb.getFilteredPatientCount).not.toHaveBeenCalled();
     });
 
     test('passes the level to the database, and its refusal back as a 400', async () => {

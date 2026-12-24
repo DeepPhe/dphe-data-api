@@ -43,7 +43,35 @@ An item can be `anyOf`, a list of items. A patient matches it by matching any on
 }
 ```
 
-The other items in `filters` still apply as well. An `anyOf` can't contain another `anyOf`, and it can't stand beside `type`, `class` or `instances` in the same item. An API without `anyOf` answers it with a 400 error.
+The other items in `filters` still apply as well. An `anyOf` can't contain another `anyOf`, and it can't stand beside `noneOf`, `type`, `class` or `instances` in the same item. An API without `anyOf` answers it with a 400 error.
+
+## Match patients with no value
+
+An item can be `noneOf`, a list of classes. A patient matches it by having no value in any of them:
+
+```json
+{ "noneOf": [{ "type": "attributes", "class": "Stage", "level": "cancer" }] }
+```
+
+Each part has a `type` and a `class`, and an `attributes` part can have a `level`. It takes no `instances`. For the type `cancers`, the class is the `classUri` of one cancer.
+
+- Any value counts, including a negated, uncertain or historic one, and one recorded as an empty string.
+- The count is taken among the patients who have a record in at least one OMOP class. A patient without one, such as the pipeline's sample patient, is never matched.
+- A class that isn't in the database has no values, so every patient matches.
+- A database with no OMOP records can't answer this. The API then returns a 400 error.
+
+To match "Stage II or no stage", put the `noneOf` in an `anyOf`:
+
+```json
+{
+  "anyOf": [
+    { "type": "attributes", "class": "Stage", "instances": ["AJCC_Stage_II"] },
+    { "noneOf": [{ "type": "attributes", "class": "Stage" }] }
+  ]
+}
+```
+
+An API without `noneOf` answers it with a 400 error.
 
 ## Cancer or tumor values
 
