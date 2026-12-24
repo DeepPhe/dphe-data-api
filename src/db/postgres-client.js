@@ -159,6 +159,10 @@ function decodeSummaryJson(content, patientIdForError) {
   }
 }
 
+// A filter item is one { type, class, instances[, level] }, or { anyOf: [such items] }, which matches
+// the patients that match any of them.
+const getFilterParts = (filter) => (Array.isArray(filter.anyOf) ? filter.anyOf : [filter]);
+
 class PostgresClient {
   constructor(databaseUrl = DATABASE_URL, options = {}) {
     this.databaseUrl = databaseUrl;
@@ -994,7 +998,8 @@ class PostgresClient {
     const totalStart = process.hrtime.bigint();
     const typeConfig = await this.getFilterTypeConfig();
     // Never answer for both levels when one was asked for.
-    if (filters.some((filter) => filter.level) && !typeConfig.attributes.levelColumn) {
+    const asksForLevel = filters.flatMap(getFilterParts).some((part) => part.level);
+    if (asksForLevel && !typeConfig.attributes.levelColumn) {
       throw new LevelNotAvailableError();
     }
 
@@ -1011,52 +1016,55 @@ class PostgresClient {
     const filterRows = [];
 
     for (const filter of filters) {
-      const { type, class: filterClass, instances, level } = filter;
-      const normalizedInstances = Array.from(
-        new Set((Array.isArray(instances) ? instances : []).map((value) => String(value))),
-      );
+      const itemRows = [];
+      for (const part of getFilterParts(filter)) {
+        const { type, class: filterClass, instances, level } = part;
+        const normalizedInstances = Array.from(
+          new Set((Array.isArray(instances) ? instances : []).map((value) => String(value))),
+        );
 
-      let sql;
-      let params;
-      let missingTableName;
+        let sql;
+        let params;
+        let missingTableName;
 
-      if (type === 'omop') {
-        const className = String(filterClass || '').toUpperCase();
-        const cfg = OMOP_CLASS_CONFIG[className];
-        if (!cfg) throw new Error(`Invalid OMOP class: ${filterClass}`);
-        sql = `SELECT patient_bitmap FROM deepphe.${cfg.table} WHERE ${cfg.valueColumn} = ANY($1::text[])`;
-        params = [normalizedInstances];
-        missingTableName = cfg.table;
-      } else {
-        const cfg = typeConfig[type];
-        if (!cfg) throw new Error(`Invalid filter type: ${type}`);
-        const valueClauses = cfg.valueColumns
-          .map((columnName) => `${columnName} = ANY($${cfg.classColumn ? 2 : 1}::text[])`)
-          .join(' OR ');
-
-        if (cfg.classColumn) {
-          sql = `SELECT patient_bitmap FROM deepphe.${cfg.table} WHERE ${cfg.classColumn} = $1 AND (${valueClauses})`;
-          params = [filterClass, normalizedInstances];
-          if (level) {
-            sql += ` AND ${cfg.levelColumn} = $3`;
-            params.push(level);
-          }
-        } else {
-          sql = `SELECT patient_bitmap FROM deepphe.${cfg.table} WHERE ${valueClauses}`;
+        if (type === 'omop') {
+          const className = String(filterClass || '').toUpperCase();
+          const cfg = OMOP_CLASS_CONFIG[className];
+          if (!cfg) throw new Error(`Invalid OMOP class: ${filterClass}`);
+          sql = `SELECT patient_bitmap FROM deepphe.${cfg.table} WHERE ${cfg.valueColumn} = ANY($1::text[])`;
           params = [normalizedInstances];
-        }
-      }
-
-      try {
-        const rows = await this.getAllRows(sql, params);
-        filterRows.push(rows);
-      } catch (error) {
-        if (missingTableName && isMissingPostgresTableError(error)) {
-          filterRows.push([]);
+          missingTableName = cfg.table;
         } else {
+          const cfg = typeConfig[type];
+          if (!cfg) throw new Error(`Invalid filter type: ${type}`);
+          const valueClauses = cfg.valueColumns
+            .map((columnName) => `${columnName} = ANY($${cfg.classColumn ? 2 : 1}::text[])`)
+            .join(' OR ');
+
+          if (cfg.classColumn) {
+            sql = `SELECT patient_bitmap FROM deepphe.${cfg.table} WHERE ${cfg.classColumn} = $1 AND (${valueClauses})`;
+            params = [filterClass, normalizedInstances];
+            if (level) {
+              sql += ` AND ${cfg.levelColumn} = $3`;
+              params.push(level);
+            }
+          } else {
+            sql = `SELECT patient_bitmap FROM deepphe.${cfg.table} WHERE ${valueClauses}`;
+            params = [normalizedInstances];
+          }
+        }
+
+        try {
+          const rows = await this.getAllRows(sql, params);
+          itemRows.push(...rows);
+        } catch (error) {
+          if (missingTableName && isMissingPostgresTableError(error)) {
+            continue; // A missing lookup table behaves as an empty one.
+          }
           throw error;
         }
       }
+      filterRows.push(itemRows);
     }
 
     const queryEnd = process.hrtime.bigint();
@@ -1160,26 +1168,30 @@ class PostgresClient {
     const filterEntries = [];
 
     for (const filter of filters) {
-      const { type, class: filterClass, instances, level } = filter;
-      const normalizedInstances = Array.from(
-        new Set((Array.isArray(instances) ? instances : []).map((value) => String(value))),
-      );
+      const itemEntries = [];
+      for (const part of getFilterParts(filter)) {
+        const { type, class: filterClass, instances, level } = part;
+        const normalizedInstances = Array.from(
+          new Set((Array.isArray(instances) ? instances : []).map((value) => String(value))),
+        );
 
-      let tableName;
-      let classKey = null;
-      if (type === 'omop') {
-        const className = String(filterClass || '').toUpperCase();
-        const cfg = OMOP_CLASS_CONFIG[className];
-        if (!cfg) throw new Error(`Invalid OMOP class: ${filterClass}`);
-        tableName = cfg.table;
-      } else if (type === 'attributes' || type === 'cancers' || type === 'concepts') {
-        tableName = `${type}_by_group`;
-        classKey = filterClass;
-      } else {
-        throw new Error(`Invalid filter type: ${type}`);
+        let tableName;
+        let classKey = null;
+        if (type === 'omop') {
+          const className = String(filterClass || '').toUpperCase();
+          const cfg = OMOP_CLASS_CONFIG[className];
+          if (!cfg) throw new Error(`Invalid OMOP class: ${filterClass}`);
+          tableName = cfg.table;
+        } else if (type === 'attributes' || type === 'cancers' || type === 'concepts') {
+          tableName = `${type}_by_group`;
+          classKey = filterClass;
+        } else {
+          throw new Error(`Invalid filter type: ${type}`);
+        }
+
+        itemEntries.push(...index.getTable(tableName).find(classKey, normalizedInstances, level));
       }
-
-      filterEntries.push(index.getTable(tableName).find(classKey, normalizedInstances, level));
+      filterEntries.push(itemEntries);
     }
 
     const queryEnd = process.hrtime.bigint();
