@@ -14,6 +14,10 @@ const filterController = require('../controllers/filter-controller');
  *       **Within** an item the instances are OR'd: a patient matches if they
  *       have *any* of the listed values.
  *
+ *       An item can instead be `{ anyOf: [...] }`, with items of that form
+ *       in it.  A patient matches it by matching *any* of them, so one item
+ *       can cover several classes or types.
+ *
  *       **Across** items the results are AND'd: a patient must satisfy
  *       *every* filter item.
  *
@@ -48,8 +52,17 @@ const filterController = require('../controllers/filter-controller');
  *                 minItems: 1
  *                 items:
  *                   type: object
- *                   required: [type, class, instances]
+ *                   description: Either anyOf, or type, class and instances.
  *                   properties:
+ *                     anyOf:
+ *                       type: array
+ *                       minItems: 1
+ *                       description: |
+ *                         Items with type, class and instances (and level). A patient matches
+ *                         by matching any of them.
+ *                       items:
+ *                         type: object
+ *                         required: [type, class, instances]
  *                     type:
  *                       type: string
  *                       enum: [omop, attributes, cancers, concepts]
@@ -148,8 +161,14 @@ router.post('/count', filterController.getFilteredPatientCount);
  *                       minItems: 1
  *                       items:
  *                         type: object
- *                         required: [type, class, instances]
+ *                         description: Either anyOf, or type, class and instances, as in POST /count.
  *                         properties:
+ *                           anyOf:
+ *                             type: array
+ *                             minItems: 1
+ *                             items:
+ *                               type: object
+ *                               required: [type, class, instances]
  *                           type:
  *                             type: string
  *                             enum: [omop, attributes, cancers, concepts]
