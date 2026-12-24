@@ -5,30 +5,50 @@ const VALID_TYPES = ['omop', 'attributes', 'cancers', 'concepts'];
 const VALID_LEVELS = ['cancer', 'tumor'];
 
 /**
- * Validate a single filter item.
+ * Validate a single filter item: { type, class, instances[, level] }, or { anyOf: [such items] }.
  * @param {Object} item
- * @param {number} index - position in the array (for error messages)
+ * @param {string} path - where the item is in the request (for error messages)
  * @returns {string|null} error message or null if valid
  */
-function validateFilterItem(item, index) {
+function validateFilterItem(item, path) {
   if (!item || typeof item !== 'object') {
-    return `filters[${index}] must be an object`;
+    return `${path} must be an object`;
+  }
+  if (item.anyOf !== undefined) {
+    if (!Array.isArray(item.anyOf) || item.anyOf.length === 0) {
+      return `${path}.anyOf must be a non-empty array`;
+    }
+    // Neither can be applied together with anyOf, so say so instead of ignoring it.
+    if (['type', 'class', 'instances', 'level'].some((key) => item[key] !== undefined)) {
+      return `${path} must have either anyOf or type, class and instances`;
+    }
+    for (let i = 0; i < item.anyOf.length; i++) {
+      const partPath = `${path}.anyOf[${i}]`;
+      if (item.anyOf[i] && item.anyOf[i].anyOf !== undefined) {
+        return `${partPath} must not have an anyOf of its own`;
+      }
+      const err = validateFilterItem(item.anyOf[i], partPath);
+      if (err) {
+        return err;
+      }
+    }
+    return null;
   }
   if (!VALID_TYPES.includes(item.type)) {
-    return `filters[${index}].type must be one of: ${VALID_TYPES.join(', ')}`;
+    return `${path}.type must be one of: ${VALID_TYPES.join(', ')}`;
   }
   if (!item.class || typeof item.class !== 'string') {
-    return `filters[${index}].class must be a non-empty string`;
+    return `${path}.class must be a non-empty string`;
   }
   if (!Array.isArray(item.instances) || item.instances.length === 0) {
-    return `filters[${index}].instances must be a non-empty array`;
+    return `${path}.instances must be a non-empty array`;
   }
   if (item.level !== undefined) {
     if (item.type !== 'attributes') {
-      return `filters[${index}].level is only allowed when type is attributes`;
+      return `${path}.level is only allowed when type is attributes`;
     }
     if (!VALID_LEVELS.includes(item.level)) {
-      return `filters[${index}].level must be one of: ${VALID_LEVELS.join(', ')}`;
+      return `${path}.level must be one of: ${VALID_LEVELS.join(', ')}`;
     }
   }
   return null;
@@ -40,6 +60,7 @@ function validateFilterItem(item, index) {
  * Accepts an array of filter items, each with { type, class, instances[] }. An attributes item can
  * also have a level ('cancer' or 'tumor'), to match only the values DeepPhe gave to one of the two.
  * Within an item, instances are OR'd (patient matches any).
+ * An item can also be { anyOf: [items] }: a patient matches it by matching any of those items.
  * Across items, results are AND'd (patient must match all).
  *
  * Query params:
@@ -57,7 +78,7 @@ exports.getFilteredPatientCount = async (req, res) => {
     }
 
     for (let i = 0; i < filters.length; i++) {
-      const err = validateFilterItem(filters[i], i);
+      const err = validateFilterItem(filters[i], `filters[${i}]`);
       if (err) {
         return res.status(400).json({ error: err });
       }
@@ -158,7 +179,7 @@ exports.getBatchFilteredPatientCount = async (req, res) => {
         });
       }
       for (let i = 0; i < query.filters.length; i++) {
-        const err = validateFilterItem(query.filters[i], i);
+        const err = validateFilterItem(query.filters[i], `filters[${i}]`);
         if (err) {
           return res.status(400).json({ error: `queries[${q}]: ${err}` });
         }

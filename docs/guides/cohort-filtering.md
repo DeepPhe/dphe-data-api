@@ -30,6 +30,21 @@ curl -X POST "http://localhost:3333/v1/deepphe-api/deepphe/filter/count" \
 
 Within a single filter item, `instances` are combined with OR. Across filter items, results are combined with AND.
 
+## Match any of several classes
+
+An item can be `anyOf`, a list of items. A patient matches it by matching any one of them. Use it when one criterion covers values from more than one class or type:
+
+```json
+{
+  "anyOf": [
+    { "type": "attributes", "class": "Course", "instances": ["Relapse"] },
+    { "type": "concepts", "class": "Clinical Course of Disease", "instances": ["Relapse"] }
+  ]
+}
+```
+
+The other items in `filters` still apply as well. An `anyOf` can't contain another `anyOf`, and it can't stand beside `type`, `class` or `instances` in the same item. An API without `anyOf` answers it with a 400 error.
+
 ## Cancer or tumor values
 
 DeepPhe gives an attribute value to a cancer or to one of its tumors, and the two can differ. An `attributes` item matches both. Add `level` to match only one:
