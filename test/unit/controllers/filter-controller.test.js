@@ -55,6 +55,26 @@ describe('filter controller', () => {
         { filters: [{ ...validFilter, level: 'cancer' }] },
         'filters[0].level is only allowed when type is attributes',
       ],
+      [
+        'an empty anyOf',
+        { filters: [{ anyOf: [] }] },
+        'filters[0].anyOf must be a non-empty array',
+      ],
+      [
+        'an invalid item in an anyOf',
+        { filters: [validFilter, { anyOf: [validFilter, { ...validFilter, class: '' }] }] },
+        'filters[1].anyOf[1].class must be a non-empty string',
+      ],
+      [
+        'an anyOf in an anyOf',
+        { filters: [{ anyOf: [{ anyOf: [validFilter] }] }] },
+        'filters[0].anyOf[0] must not have an anyOf of its own',
+      ],
+      [
+        'an anyOf beside a class of its own',
+        { filters: [{ ...validFilter, anyOf: [validFilter] }] },
+        'filters[0] must have either anyOf or type, class and instances',
+      ],
     ])('returns 400 for %s', async (description, body, errorText) => {
       const result = await invokeController(filterController.getFilteredPatientCount, {
         body,

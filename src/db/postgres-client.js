@@ -5,12 +5,6 @@ const { DATABASE_URL, maskDatabaseUrl } = require('../config/database');
 const { PostgresBitmapService } = require('./postgres-bitmap-service');
 const { PostgresFileStore } = require('./postgres-file-store');
 const { FilterIndex } = require('./postgres-filter-index');
-const {
-  DERIVED_ATTRIBUTES,
-  deriveAllRows,
-  getDerivedAttribute,
-  deriveRows,
-} = require('./derived-attributes');
 const { all: pgAll, assertDatabaseOpen, get: pgGet } = require('./postgres-operations');
 
 const DEEPPHE_SCHEMA = 'deepphe';
@@ -164,6 +158,10 @@ function decodeSummaryJson(content, patientIdForError) {
     }
   }
 }
+
+// A filter item is one { type, class, instances[, level] }, or { anyOf: [such items] }, which matches
+// the patients that match any of them.
+const getFilterParts = (filter) => (Array.isArray(filter.anyOf) ? filter.anyOf : [filter]);
 
 class PostgresClient {
   constructor(databaseUrl = DATABASE_URL, options = {}) {
@@ -344,39 +342,7 @@ class PostgresClient {
       this,
       'SELECT DISTINCT attribute_name FROM deepphe.attributes_by_group ORDER BY attribute_name',
     );
-    const classes = rows.map((row) => row.attribute_name);
-    let added = false;
-    for (const definition of DERIVED_ATTRIBUTES) {
-      if (
-        !classes.includes(definition.name) &&
-        (await this.getDerivedAttributeRows(definition)).length > 0
-      ) {
-        classes.push(definition.name);
-        added = true;
-      }
-    }
-    return added ? classes.sort() : classes;
-  }
-
-  // Rows of a derived attribute class (see derived-attributes.js), as stored columns plus the
-  // derived attribute_name and value. Empty when the database has no `value` column.
-  async getDerivedAttributeRows(definition) {
-    const columns = await this.getTableColumns('attributes_by_group');
-    if (!columns.has('value') || !columns.has('classuri')) {
-      return [];
-    }
-    const sourceRows = await this.getAllRows(
-      `SELECT id, attribute_name, ${columns.has('level') ? 'level, ' : ''}classuri, value, negated,
-              uncertain, historic, num_patients, patient_bitmap
-       FROM deepphe.attributes_by_group
-       WHERE attribute_name = $1 AND classuri = $2
-       ORDER BY classuri, value`,
-      [definition.sourceAttributeName, definition.sourceClassUri],
-    );
-    return deriveRows(sourceRows, definition).map(({ classuri, ...row }) => ({
-      ...row,
-      classUri: classuri,
-    }));
+    return rows.map((row) => row.attribute_name);
   }
 
   async getAttributesClasses() {
@@ -723,13 +689,6 @@ class PostgresClient {
   }
 
   async getAttributesInstances(groupname, includePatientIds = true) {
-    const derived = getDerivedAttribute(groupname);
-    if (derived) {
-      return this.processPatientBitmapRows(
-        await this.getDerivedAttributeRows(derived),
-        includePatientIds,
-      );
-    }
     return this.getProcessedBitmapRows(
       await this.getAttributesInstancesSql(),
       [groupname],
@@ -738,14 +697,6 @@ class PostgresClient {
   }
 
   async getAttributesInstancesForPatient(groupname, patientId, includePatientIds = false) {
-    const derived = getDerivedAttribute(groupname);
-    if (derived) {
-      return this.filterRowsByPatientId(
-        await this.getDerivedAttributeRows(derived),
-        patientId,
-        includePatientIds,
-      );
-    }
     return this.getRowsForPatient(
       await this.getAttributesInstancesSql(),
       [groupname],
@@ -1019,8 +970,6 @@ class PostgresClient {
               classColumn: cfg.classColumn,
               valueColumns: cfg.valueColumns,
               levelColumn: cfg.levelColumn,
-              // Derived attribute classes are indexed alongside the stored rows.
-              derive: cfg.table === 'attributes_by_group' ? deriveAllRows : undefined,
             })),
             ...Object.values(OMOP_CLASS_CONFIG).map((cfg) => ({
               table: cfg.table,
@@ -1049,7 +998,8 @@ class PostgresClient {
     const totalStart = process.hrtime.bigint();
     const typeConfig = await this.getFilterTypeConfig();
     // Never answer for both levels when one was asked for.
-    if (filters.some((filter) => filter.level) && !typeConfig.attributes.levelColumn) {
+    const asksForLevel = filters.flatMap(getFilterParts).some((part) => part.level);
+    if (asksForLevel && !typeConfig.attributes.levelColumn) {
       throw new LevelNotAvailableError();
     }
 
@@ -1066,67 +1016,55 @@ class PostgresClient {
     const filterRows = [];
 
     for (const filter of filters) {
-      const { type, class: filterClass, instances, level } = filter;
-      const normalizedInstances = Array.from(
-        new Set((Array.isArray(instances) ? instances : []).map((value) => String(value))),
-      );
-
-      let sql;
-      let params;
-      let missingTableName;
-
-      const derivedAttribute = type === 'attributes' ? getDerivedAttribute(filterClass) : null;
-      if (derivedAttribute) {
-        // Same semantics as the stored rows: a value column equal to any instance.
-        const derivedRows = await this.getDerivedAttributeRows(derivedAttribute);
-        filterRows.push(
-          derivedRows.filter(
-            (row) =>
-              (!level || row.level === level) &&
-              (normalizedInstances.includes(String(row.value)) ||
-                normalizedInstances.includes(String(row.classUri))),
-          ),
+      const itemRows = [];
+      for (const part of getFilterParts(filter)) {
+        const { type, class: filterClass, instances, level } = part;
+        const normalizedInstances = Array.from(
+          new Set((Array.isArray(instances) ? instances : []).map((value) => String(value))),
         );
-        continue;
-      }
 
-      if (type === 'omop') {
-        const className = String(filterClass || '').toUpperCase();
-        const cfg = OMOP_CLASS_CONFIG[className];
-        if (!cfg) throw new Error(`Invalid OMOP class: ${filterClass}`);
-        sql = `SELECT patient_bitmap FROM deepphe.${cfg.table} WHERE ${cfg.valueColumn} = ANY($1::text[])`;
-        params = [normalizedInstances];
-        missingTableName = cfg.table;
-      } else {
-        const cfg = typeConfig[type];
-        if (!cfg) throw new Error(`Invalid filter type: ${type}`);
-        const valueClauses = cfg.valueColumns
-          .map((columnName) => `${columnName} = ANY($${cfg.classColumn ? 2 : 1}::text[])`)
-          .join(' OR ');
+        let sql;
+        let params;
+        let missingTableName;
 
-        if (cfg.classColumn) {
-          sql = `SELECT patient_bitmap FROM deepphe.${cfg.table} WHERE ${cfg.classColumn} = $1 AND (${valueClauses})`;
-          params = [filterClass, normalizedInstances];
-          if (level) {
-            sql += ` AND ${cfg.levelColumn} = $3`;
-            params.push(level);
-          }
-        } else {
-          sql = `SELECT patient_bitmap FROM deepphe.${cfg.table} WHERE ${valueClauses}`;
+        if (type === 'omop') {
+          const className = String(filterClass || '').toUpperCase();
+          const cfg = OMOP_CLASS_CONFIG[className];
+          if (!cfg) throw new Error(`Invalid OMOP class: ${filterClass}`);
+          sql = `SELECT patient_bitmap FROM deepphe.${cfg.table} WHERE ${cfg.valueColumn} = ANY($1::text[])`;
           params = [normalizedInstances];
-        }
-      }
-
-      try {
-        const rows = await this.getAllRows(sql, params);
-        filterRows.push(rows);
-      } catch (error) {
-        if (missingTableName && isMissingPostgresTableError(error)) {
-          filterRows.push([]);
+          missingTableName = cfg.table;
         } else {
+          const cfg = typeConfig[type];
+          if (!cfg) throw new Error(`Invalid filter type: ${type}`);
+          const valueClauses = cfg.valueColumns
+            .map((columnName) => `${columnName} = ANY($${cfg.classColumn ? 2 : 1}::text[])`)
+            .join(' OR ');
+
+          if (cfg.classColumn) {
+            sql = `SELECT patient_bitmap FROM deepphe.${cfg.table} WHERE ${cfg.classColumn} = $1 AND (${valueClauses})`;
+            params = [filterClass, normalizedInstances];
+            if (level) {
+              sql += ` AND ${cfg.levelColumn} = $3`;
+              params.push(level);
+            }
+          } else {
+            sql = `SELECT patient_bitmap FROM deepphe.${cfg.table} WHERE ${valueClauses}`;
+            params = [normalizedInstances];
+          }
+        }
+
+        try {
+          const rows = await this.getAllRows(sql, params);
+          itemRows.push(...rows);
+        } catch (error) {
+          if (missingTableName && isMissingPostgresTableError(error)) {
+            continue; // A missing lookup table behaves as an empty one.
+          }
           throw error;
         }
       }
+      filterRows.push(itemRows);
     }
 
     const queryEnd = process.hrtime.bigint();
@@ -1230,26 +1168,30 @@ class PostgresClient {
     const filterEntries = [];
 
     for (const filter of filters) {
-      const { type, class: filterClass, instances, level } = filter;
-      const normalizedInstances = Array.from(
-        new Set((Array.isArray(instances) ? instances : []).map((value) => String(value))),
-      );
+      const itemEntries = [];
+      for (const part of getFilterParts(filter)) {
+        const { type, class: filterClass, instances, level } = part;
+        const normalizedInstances = Array.from(
+          new Set((Array.isArray(instances) ? instances : []).map((value) => String(value))),
+        );
 
-      let tableName;
-      let classKey = null;
-      if (type === 'omop') {
-        const className = String(filterClass || '').toUpperCase();
-        const cfg = OMOP_CLASS_CONFIG[className];
-        if (!cfg) throw new Error(`Invalid OMOP class: ${filterClass}`);
-        tableName = cfg.table;
-      } else if (type === 'attributes' || type === 'cancers' || type === 'concepts') {
-        tableName = `${type}_by_group`;
-        classKey = filterClass;
-      } else {
-        throw new Error(`Invalid filter type: ${type}`);
+        let tableName;
+        let classKey = null;
+        if (type === 'omop') {
+          const className = String(filterClass || '').toUpperCase();
+          const cfg = OMOP_CLASS_CONFIG[className];
+          if (!cfg) throw new Error(`Invalid OMOP class: ${filterClass}`);
+          tableName = cfg.table;
+        } else if (type === 'attributes' || type === 'cancers' || type === 'concepts') {
+          tableName = `${type}_by_group`;
+          classKey = filterClass;
+        } else {
+          throw new Error(`Invalid filter type: ${type}`);
+        }
+
+        itemEntries.push(...index.getTable(tableName).find(classKey, normalizedInstances, level));
       }
-
-      filterEntries.push(index.getTable(tableName).find(classKey, normalizedInstances, level));
+      filterEntries.push(itemEntries);
     }
 
     const queryEnd = process.hrtime.bigint();
