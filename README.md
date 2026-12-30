@@ -94,10 +94,10 @@ DeepPhe lookup summary bitmap tables (`lookup_age_at_dx_by_group`, `lookup_ethni
 
 ### Naming Conventions
 
-- Document Keys: `{patientId}_D_{documentId}.json` (e.g., `123456789_D_100.json`)
-- Patient Keys: `{patientId}` (e.g., `123456789.json`)
-- Cancer Keys: `{patientId}_Cancers.json` (e.g., `123456789_Cancers.json`)
-- Concept Keys: `{patientId}_Concepts.json}` (e.g., `123456789_Concepts.json`)
+- Document Keys: `{patientId}_D_{documentId}.json` (e.g., `fake_patient1_D_100.json`)
+- Patient Keys: `{patientId}` (e.g., `fake_patient1.json`)
+- Cancer Keys: `{patientId}_Cancers.json` (e.g., `fake_patient1_Cancers.json`)
+- Concept Keys: `{patientId}_Concepts.json` (e.g., `fake_patient1_Concepts.json`)
 
 ## Usage
 
@@ -275,37 +275,37 @@ Pushes to `main` that change docs or OpenAPI inputs deploy the generated site to
 ### Get Patient Documents (Text Excluded by Default)
 
 ```bash
-curl http://localhost:3333/v1/deepphe-api/deepphe/patient/123456789
+curl http://localhost:3333/v1/deepphe-api/deepphe/patient/fake_patient1
 ```
 
 ### Get All Documents for a Patient
 
 ```bash
-curl http://localhost:3333/v1/deepphe-api/deepphe/patient/123456789/documents
+curl http://localhost:3333/v1/deepphe-api/deepphe/patient/fake_patient1/documents
 ```
 
 ### Get Specific Documents by ID
 
 ```bash
-curl "http://localhost:3333/v1/deepphe-api/deepphe/patient/123456789/documents?documentIds=123456789_D_100,123456789_D_101"
+curl "http://localhost:3333/v1/deepphe-api/deepphe/patient/fake_patient1/documents?documentIds=fake_patient1_26062026160543_D_1,fake_patient1_26062026160543_D_2"
 ```
 
 ### Get Documents Without Text Content
 
 ```bash
-curl "http://localhost:3333/v1/deepphe-api/deepphe/patient/123456789/documents?excludeProperties=text"
+curl "http://localhost:3333/v1/deepphe-api/deepphe/patient/fake_patient1/documents?excludeProperties=text"
 ```
 
 ### Get Documents Excluding Multiple Properties
 
 ```bash
-curl "http://localhost:3333/v1/deepphe-api/deepphe/patient/123456789/documents?excludeProperties=text,mentions,mentionRelations"
+curl "http://localhost:3333/v1/deepphe-api/deepphe/patient/fake_patient1/documents?excludeProperties=text,mentions,mentionRelations"
 ```
 
 ### Combine Filters
 
 ```bash
-curl "http://localhost:3333/v1/deepphe-api/deepphe/patient/123456789/documents?documentIds=123456789_D_100&excludeProperties=text,mentions"
+curl "http://localhost:3333/v1/deepphe-api/deepphe/patient/fake_patient1/documents?documentIds=fake_patient1_26062026160543_D_1&excludeProperties=text,mentions"
 ```
 
 ## Testing

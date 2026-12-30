@@ -12,25 +12,25 @@ Patient endpoints are rooted under `/v1/deepphe-api/deepphe/patient/{patientId}`
 Fetch documents for a patient, with `text` excluded by default:
 
 ```bash
-curl http://localhost:3333/v1/deepphe-api/deepphe/patient/123456789
+curl http://localhost:3333/v1/deepphe-api/deepphe/patient/fake_patient1
 ```
 
 Fetch the full document endpoint:
 
 ```bash
-curl http://localhost:3333/v1/deepphe-api/deepphe/patient/123456789/documents
+curl http://localhost:3333/v1/deepphe-api/deepphe/patient/fake_patient1/documents
 ```
 
 Filter documents by ID:
 
 ```bash
-curl "http://localhost:3333/v1/deepphe-api/deepphe/patient/123456789/documents?documentIds=123456789_D_100,123456789_D_101"
+curl "http://localhost:3333/v1/deepphe-api/deepphe/patient/fake_patient1/documents?documentIds=fake_patient1_26062026160543_D_1,fake_patient1_26062026160543_D_2"
 ```
 
 Exclude large or noisy fields when a client does not need them:
 
 ```bash
-curl "http://localhost:3333/v1/deepphe-api/deepphe/patient/123456789/documents?excludeProperties=text,mentions,mentionRelations"
+curl "http://localhost:3333/v1/deepphe-api/deepphe/patient/fake_patient1/documents?excludeProperties=text,mentions,mentionRelations"
 ```
 
 ## Patient cancer and concept files
@@ -38,13 +38,13 @@ curl "http://localhost:3333/v1/deepphe-api/deepphe/patient/123456789/documents?e
 Fetch raw parsed patient cancer data:
 
 ```bash
-curl http://localhost:3333/v1/deepphe-api/deepphe/patient/123456789/cancers
+curl http://localhost:3333/v1/deepphe-api/deepphe/patient/fake_patient1/cancers
 ```
 
 Fetch raw parsed patient concept data:
 
 ```bash
-curl http://localhost:3333/v1/deepphe-api/deepphe/patient/123456789/concepts
+curl http://localhost:3333/v1/deepphe-api/deepphe/patient/fake_patient1/concepts
 ```
 
 ## Episode counts
@@ -52,5 +52,5 @@ curl http://localhost:3333/v1/deepphe-api/deepphe/patient/123456789/concepts
 Fetch normalized episode counts for a patient's documents:
 
 ```bash
-curl http://localhost:3333/v1/deepphe-api/deepphe/patient/123456789/documents/episodes
+curl http://localhost:3333/v1/deepphe-api/deepphe/patient/fake_patient1/documents/episodes
 ```
