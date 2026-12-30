@@ -1,10 +1,15 @@
 name: Publish signed distribution release assets
 
+# Runs only when started by hand (Actions > Publish signed distribution release
+# assets > Run workflow). It tests and builds the executables every time, and
+# publishes them only if "publish" is ticked.
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
+    inputs:
+      publish:
+        description: "Publish to DeepPhe-Dist, replacing the files of the DPHE_VERSION release"
+        type: boolean
+        default: false
 
 env:
   DIST_REPO: DeepPhe/DeepPhe-Dist
@@ -247,6 +252,7 @@ jobs:
   publish:
     name: Publish signed DeepPhe-Dist release
     needs: build
+    if: ${{ inputs.publish }}
     runs-on: ubuntu-latest
     environment: DPHE 7.1
     env:

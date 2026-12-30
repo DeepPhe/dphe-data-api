@@ -177,13 +177,15 @@ The database is **not** bundled into the binary; supply it with `--database-url 
 
 ### Publishing release assets
 
-Pushes to `main` run `.github/workflows/publish-dist-release.yml`. The workflow builds each executable on its native
-platform, Authenticode-signs and timestamps Windows, Developer ID-signs and notarizes both macOS architectures, creates
-a SHA-256 checksum for every binary, and publishes the verified assets to
-[`DeepPhe/DeepPhe-Dist`](https://github.com/DeepPhe/DeepPhe-Dist/releases).
+Pushing to `main` does not build or publish binaries. Start `.github/workflows/publish-dist-release.yml` by hand from
+**Actions > Publish signed distribution release assets > Run workflow**. The workflow builds each executable on its native
+platform, Authenticode-signs and timestamps Windows, Developer ID-signs and notarizes both macOS architectures, and
+creates a SHA-256 checksum for every binary. Tick **publish** to also publish the verified assets to
+[`DeepPhe/DeepPhe-Dist`](https://github.com/DeepPhe/DeepPhe-Dist/releases). It is off by default; without it, the
+binaries stay on the run's page as artifacts for 14 days.
 
-The release tag is `dphe-data-api-<DPHE_VERSION>`, for example `dphe-data-api-7.1`. Re-running the
-workflow for the same DeepPhe version replaces matching assets on that release.
+The release tag is `dphe-data-api-<DPHE_VERSION>`, for example `dphe-data-api-7.1`. Publishing
+again for the same DeepPhe version replaces matching assets on that release.
 
 Configure these repository secrets in `DeepPhe/dphe-data-api`:
 

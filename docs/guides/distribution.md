@@ -33,4 +33,4 @@ The database is not bundled into the executable.
 
 ## Release assets
 
-Pushes to `main` run the release workflow, which first runs the PostgreSQL-backed tests, then builds platform executables, runs smoke checks, signs and notarizes macOS artifacts, creates SHA-256 checksums, and publishes release assets to `DeepPhe/DeepPhe-Dist`.
+The release workflow runs only when started by hand from the repository's Actions page. It first runs the PostgreSQL-backed tests, then builds platform executables, runs smoke checks, signs and notarizes macOS artifacts, and creates SHA-256 checksums. It publishes release assets to `DeepPhe/DeepPhe-Dist` only when **publish** is ticked, which is off by default. Pushing to `main` does not publish anything.
